@@ -10,7 +10,7 @@ import prettierConfig from 'eslint-config-prettier';
 export function createEslintConfig(...extraConfigs) {
   return tseslint.config(
     {
-      ignores: ['dist/**', 'node_modules/**', 'coverage/**', '.turbo/**'],
+      ignores: ['dist/**', 'node_modules/**', 'coverage/**', '.turbo/**', '**/src/generated/**'],
     },
     eslint.configs.recommended,
     ...tseslint.configs.recommended,
