@@ -6,3 +6,11 @@ export type {
   HealthStatus,
 } from './health/health.types';
 export { withExponentialBackoff, type RetryOptions } from './utils/retry.util';
+export {
+  CONSUL_MODULE_OPTIONS,
+  type ConsulModuleOptions,
+  type ConsulServiceRegistration,
+  type ServiceInstance,
+} from './consul/consul.types';
+export { ConsulService } from './consul/consul.service';
+export { ConsulModule } from './consul/consul.module';
