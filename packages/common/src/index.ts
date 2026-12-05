@@ -14,3 +14,10 @@ export {
 } from './consul/consul.types';
 export { ConsulService } from './consul/consul.service';
 export { ConsulModule } from './consul/consul.module';
+export {
+  RABBITMQ_MODULE_OPTIONS,
+  type MessageHandler,
+  type RabbitMqModuleOptions,
+} from './rabbitmq/rabbitmq.types';
+export { RabbitMqService } from './rabbitmq/rabbitmq.service';
+export { RabbitMqModule } from './rabbitmq/rabbitmq.module';

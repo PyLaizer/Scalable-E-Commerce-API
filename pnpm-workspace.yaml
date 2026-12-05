@@ -4,4 +4,6 @@ packages:
 
 allowBuilds:
   esbuild: true
+  prisma: true
+  '@prisma/engines': true
   '@scarf/scarf': false

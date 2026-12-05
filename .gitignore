@@ -29,6 +29,7 @@ coverage/
 # Prisma
 prisma/*.db
 prisma/*.db-journal
+**/src/generated/prisma/
 
 # OS & Editor files
 .DS_Store
