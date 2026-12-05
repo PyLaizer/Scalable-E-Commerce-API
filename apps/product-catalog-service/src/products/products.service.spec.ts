@@ -1,0 +1,277 @@
+import { BadRequestException } from '@nestjs/common';
+import { Model, Types } from 'mongoose';
+import {
+  CATALOG_CACHE_KEYS,
+  type CatalogCacheService,
+} from '../cache/catalog-cache.service';
+import type { CategoryDocument } from '../schemas/category.schema';
+import type { ProductDocument, ProductImage } from '../schemas/product.schema';
+import type { StoragePort } from '../storage/storage.port';
+import { ProductsService, type ProductView } from './products.service';
+
+describe('ProductsService', () => {
+  const productId = new Types.ObjectId();
+  const categoryId = new Types.ObjectId();
+  const now = new Date('2026-01-01T00:00:00.000Z');
+
+  let productModel: {
+    find: jest.Mock;
+    findOne: jest.Mock;
+    findById: jest.Mock;
+    create: jest.Mock;
+    countDocuments: jest.Mock;
+  };
+  let categoryModel: {
+    findById: jest.Mock;
+  };
+  let cache: {
+    get: jest.Mock;
+    set: jest.Mock;
+    invalidateProduct: jest.Mock;
+  };
+  let storage: {
+    createPresignedUploadUrl: jest.Mock;
+    deleteObject: jest.Mock;
+  };
+  let service: ProductsService;
+
+  beforeEach(() => {
+    productModel = {
+      find: jest.fn(),
+      findOne: jest.fn(),
+      findById: jest.fn(),
+      create: jest.fn(),
+      countDocuments: jest.fn(),
+    };
+
+    categoryModel = {
+      findById: jest.fn(),
+    };
+
+    cache = {
+      get: jest.fn(),
+      set: jest.fn().mockResolvedValue(undefined),
+      invalidateProduct: jest.fn().mockResolvedValue(undefined),
+    };
+
+    storage = {
+      createPresignedUploadUrl: jest.fn(),
+      deleteObject: jest.fn().mockResolvedValue(undefined),
+    };
+
+    service = new ProductsService(
+      productModel as unknown as Model<ProductDocument>,
+      categoryModel as unknown as Model<CategoryDocument>,
+      cache as unknown as CatalogCacheService,
+      storage as unknown as StoragePort,
+    );
+  });
+
+  describe('findByIdOrSlug', () => {
+    it('returns cached product on cache hit', async () => {
+      const cachedProduct: ProductView = {
+        id: productId.toHexString(),
+        sku: 'SKU-100',
+        name: 'Mechanical Keyboard',
+        slug: 'mechanical-keyboard',
+        description: 'Tactile switches',
+        priceCents: 12999,
+        currency: 'USD',
+        categoryId: categoryId.toHexString(),
+        attributes: { layout: '75%' },
+        images: [],
+        stockQuantity: 25,
+        reservedQuantity: 5,
+        availableQuantity: 20,
+        isActive: true,
+        createdAt: now.toISOString(),
+        updatedAt: now.toISOString(),
+      };
+      cache.get.mockResolvedValue(cachedProduct);
+
+      const result = await service.findByIdOrSlug('mechanical-keyboard');
+
+      expect(result).toEqual(cachedProduct);
+      expect(cache.get).toHaveBeenCalledWith(
+        CATALOG_CACHE_KEYS.productBySlug('mechanical-keyboard'),
+      );
+      expect(productModel.findOne).not.toHaveBeenCalled();
+    });
+
+    it('queries MongoDB and populates cache on cache miss', async () => {
+      cache.get.mockResolvedValue(null);
+      productModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: productId,
+          sku: 'SKU-100',
+          name: 'Mechanical Keyboard',
+          slug: 'mechanical-keyboard',
+          description: 'Tactile switches',
+          priceCents: 12999,
+          currency: 'USD',
+          categoryId,
+          attributes: { layout: '75%' },
+          images: [],
+          stockQuantity: 25,
+          reservedQuantity: 5,
+          isActive: true,
+          createdAt: now,
+          updatedAt: now,
+        }),
+      });
+
+      const result = await service.findByIdOrSlug(productId.toHexString());
+
+      expect(result.availableQuantity).toBe(20);
+      expect(cache.set).toHaveBeenCalledWith(
+        CATALOG_CACHE_KEYS.productById(productId.toHexString()),
+        result,
+      );
+      expect(cache.set).toHaveBeenCalledWith(
+        CATALOG_CACHE_KEYS.productBySlug('mechanical-keyboard'),
+        result,
+      );
+    });
+  });
+
+  describe('create', () => {
+    it('creates a product and invalidates product cache', async () => {
+      categoryModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ _id: categoryId }),
+      });
+      productModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(null),
+      });
+      productModel.create.mockResolvedValue({
+        _id: productId,
+        sku: 'SKU-200',
+        name: 'USB-C Hub',
+        slug: 'usb-c-hub',
+        description: '7-in-1 hub',
+        priceCents: 4999,
+        currency: 'USD',
+        categoryId,
+        attributes: {},
+        images: [],
+        stockQuantity: 10,
+        reservedQuantity: 0,
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const result = await service.create({
+        sku: 'SKU-200',
+        name: 'USB-C Hub',
+        description: '7-in-1 hub',
+        priceCents: 4999,
+        categoryId: categoryId.toHexString(),
+        stockQuantity: 10,
+      });
+
+      expect(result.slug).toBe('usb-c-hub');
+      expect(result.availableQuantity).toBe(10);
+      expect(cache.invalidateProduct).toHaveBeenCalledWith(
+        productId.toHexString(),
+        'usb-c-hub',
+      );
+    });
+  });
+
+  describe('adjustInventory', () => {
+    it('rejects stockQuantity below reservedQuantity', async () => {
+      productModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: productId,
+          sku: 'SKU-100',
+          slug: 'mechanical-keyboard',
+          stockQuantity: 20,
+          reservedQuantity: 8,
+        }),
+      });
+
+      await expect(
+        service.adjustInventory(productId.toHexString(), { stockQuantity: 5 }),
+      ).rejects.toThrow(BadRequestException);
+      expect(cache.invalidateProduct).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('product images workflow', () => {
+    it('requests presigned upload URL, attaches image, and removes image', async () => {
+      const images: ProductImage[] = [];
+      const doc = {
+        _id: productId,
+        sku: 'SKU-100',
+        name: 'Mechanical Keyboard',
+        slug: 'mechanical-keyboard',
+        description: 'Tactile switches',
+        priceCents: 12999,
+        currency: 'USD',
+        categoryId,
+        attributes: {},
+        images,
+        stockQuantity: 20,
+        reservedQuantity: 0,
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+        save: jest.fn(),
+      };
+      doc.save.mockResolvedValue(doc);
+
+      productModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(doc),
+      });
+
+      storage.createPresignedUploadUrl.mockImplementation(
+        async (req: { key: string }) => ({
+          uploadUrl: `http://localhost:9000/signed/${req.key}`,
+          publicUrl: `http://localhost:9000/product-images/${req.key}`,
+          key: req.key,
+          expiresInSeconds: 300,
+        }),
+      );
+
+      const uploadResult = await service.requestImageUploadUrl(
+        productId.toHexString(),
+        {
+          fileName: 'Front View.png',
+          contentType: 'image/png',
+          fileSize: 102400,
+        },
+      );
+
+      expect(uploadResult.key).toMatch(
+        new RegExp(`^products/${productId.toHexString()}/.+front-view\\.png$`),
+      );
+      expect(storage.createPresignedUploadUrl).toHaveBeenCalledWith({
+        key: uploadResult.key,
+        contentType: 'image/png',
+        contentLength: 102400,
+      });
+
+      const attached = await service.attachImage(productId.toHexString(), {
+        key: uploadResult.key,
+        url: uploadResult.publicUrl,
+        alt: 'Front view',
+        isPrimary: true,
+      });
+
+      expect(attached.images).toHaveLength(1);
+      expect(attached.images[0]?.isPrimary).toBe(true);
+      expect(cache.invalidateProduct).toHaveBeenCalledWith(
+        productId.toHexString(),
+        'mechanical-keyboard',
+      );
+
+      const afterRemove = await service.removeImage(
+        productId.toHexString(),
+        uploadResult.key,
+      );
+
+      expect(afterRemove.images).toHaveLength(0);
+      expect(storage.deleteObject).toHaveBeenCalledWith(uploadResult.key);
+    });
+  });
+});
