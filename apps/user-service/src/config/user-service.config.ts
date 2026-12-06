@@ -33,7 +33,7 @@ export function loadUserServiceConfig(
     logLevel: env['LOG_LEVEL'] ?? 'debug',
     databaseUrl:
       env['USERS_DATABASE_URL'] ??
-      'postgresql://postgres:postgres@localhost:5432/users_db?schema=public',
+      'postgresql://postgres:postgres@localhost:5433/users_db?schema=public',
     jwtAccessSecret: env['JWT_ACCESS_SECRET'] ?? 'change-me-access-secret-min-32-chars',
     jwtRefreshSecret:
       env['JWT_REFRESH_SECRET'] ?? 'change-me-refresh-secret-min-32-chars',

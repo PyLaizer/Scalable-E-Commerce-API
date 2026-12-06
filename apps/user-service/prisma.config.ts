@@ -8,6 +8,6 @@ export default defineConfig({
   datasource: {
     url:
       process.env['USERS_DATABASE_URL'] ??
-      'postgresql://postgres:postgres@localhost:5432/users_db?schema=public',
+      'postgresql://postgres:postgres@localhost:5433/users_db?schema=public',
   },
 });
