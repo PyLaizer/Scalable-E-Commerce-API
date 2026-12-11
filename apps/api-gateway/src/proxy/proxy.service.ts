@@ -19,6 +19,7 @@ const FORWARDED_REQUEST_HEADERS = [
   'accept',
   'authorization',
   'stripe-signature',
+  'idempotency-key',
   CORRELATION_ID_HEADER,
 ] as const;
 
