@@ -84,6 +84,7 @@ export function isPublicRoute(method: string, path: string): boolean {
 }
 
 const ORDER_STATUS_PATCH_REGEX = /^\/api\/v1\/orders\/[^/]+\/status$/;
+const PAYMENT_REFUND_POST_REGEX = /^\/api\/v1\/payments\/[^/]+\/refund$/;
 
 export function getRequiredRolesForRoute(method: string, path: string): UserRole[] {
   const upperMethod = method.toUpperCase();
@@ -98,6 +99,10 @@ export function getRequiredRolesForRoute(method: string, path: string): UserRole
   }
 
   if (upperMethod === 'PATCH' && ORDER_STATUS_PATCH_REGEX.test(normalized)) {
+    return [USER_ROLES.ADMIN];
+  }
+
+  if (upperMethod === 'POST' && PAYMENT_REFUND_POST_REGEX.test(normalized)) {
     return [USER_ROLES.ADMIN];
   }
 
