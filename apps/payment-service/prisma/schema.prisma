@@ -1,0 +1,88 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum PaymentStatus {
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+}
+
+enum PaymentProvider {
+  STRIPE
+  MOCK
+}
+
+enum TransactionType {
+  INTENT_CREATED
+  CHARGE_SUCCEEDED
+  CHARGE_FAILED
+  REFUND
+}
+
+enum OutboxStatus {
+  PENDING
+  PUBLISHED
+  FAILED
+}
+
+model Payment {
+  id                      String               @id @default(uuid())
+  orderId                 String               @map("order_id")
+  userId                  String               @map("user_id")
+  amountCents             Int                  @map("amount_cents")
+  currency                String               @default("USD")
+  status                  PaymentStatus        @default(PENDING)
+  provider                PaymentProvider
+  providerPaymentIntentId String               @unique @map("provider_payment_intent_id")
+  clientSecret            String?              @map("client_secret")
+  idempotencyKey          String               @unique @map("idempotency_key")
+  failureReason           String?              @map("failure_reason")
+  createdAt               DateTime             @default(now()) @map("created_at")
+  updatedAt               DateTime             @updatedAt @map("updated_at")
+  transactions            PaymentTransaction[]
+
+  @@index([orderId])
+  @@index([userId, createdAt])
+  @@map("payments")
+}
+
+model PaymentTransaction {
+  id              String          @id @default(uuid())
+  paymentId       String          @map("payment_id")
+  type            TransactionType
+  providerEventId String?         @unique @map("provider_event_id")
+  amountCents     Int             @map("amount_cents")
+  status          String
+  rawMetadata     Json?           @map("raw_metadata")
+  createdAt       DateTime        @default(now()) @map("created_at")
+  payment         Payment         @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@index([paymentId, createdAt])
+  @@map("payment_transactions")
+}
+
+model OutboxEvent {
+  id            String       @id @default(uuid())
+  aggregateType String       @map("aggregate_type")
+  aggregateId   String       @map("aggregate_id")
+  eventType     String       @map("event_type")
+  correlationId String       @map("correlation_id")
+  payload       Json
+  status        OutboxStatus @default(PENDING)
+  attempts      Int          @default(0)
+  nextAttemptAt DateTime     @default(now()) @map("next_attempt_at")
+  publishedAt   DateTime?    @map("published_at")
+  lastError     String?      @map("last_error")
+  createdAt     DateTime     @default(now()) @map("created_at")
+
+  @@index([status, nextAttemptAt])
+  @@map("outbox_events")
+}
