@@ -16,6 +16,11 @@ import { HealthController } from './health/health.controller';
 import { NotificationsModule } from './notifications/notifications.module';
 
 const bootstrapConfig = loadNotificationConfig();
+const serviceHost = process.env['SERVICE_HOST'] ?? 'localhost';
+const consulHealthHost =
+  process.env['CONSUL_HEALTH_HOST'] ??
+  process.env['SERVICE_HOST'] ??
+  'host.docker.internal';
 
 @Module({
   imports: [
@@ -31,10 +36,10 @@ const bootstrapConfig = loadNotificationConfig();
       service: {
         id: `notification-service-${bootstrapConfig.port}`,
         name: 'notification-service',
-        address: 'localhost',
+        address: serviceHost,
         port: bootstrapConfig.port,
         tags: ['notifications', 'email', 'sms', 'events'],
-        healthCheckUrl: `http://host.docker.internal:${bootstrapConfig.port}/health`,
+        healthCheckUrl: `http://${consulHealthHost}:${bootstrapConfig.port}/health`,
       },
     }),
     RabbitMqModule.forRoot({

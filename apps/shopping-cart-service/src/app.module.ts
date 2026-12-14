@@ -15,6 +15,11 @@ import { HealthController } from './health/health.controller';
 import { CartRedisModule } from './redis/cart-redis.module';
 
 const bootstrapConfig = loadCartConfig();
+const serviceHost = process.env['SERVICE_HOST'] ?? 'localhost';
+const consulHealthHost =
+  process.env['CONSUL_HEALTH_HOST'] ??
+  process.env['SERVICE_HOST'] ??
+  'host.docker.internal';
 
 @Module({
   imports: [
@@ -30,10 +35,10 @@ const bootstrapConfig = loadCartConfig();
       service: {
         id: `shopping-cart-service-${bootstrapConfig.port}`,
         name: 'shopping-cart-service',
-        address: 'localhost',
+        address: serviceHost,
         port: bootstrapConfig.port,
         tags: ['cart', 'shopping-cart'],
-        healthCheckUrl: `http://host.docker.internal:${bootstrapConfig.port}/health`,
+        healthCheckUrl: `http://${consulHealthHost}:${bootstrapConfig.port}/health`,
       },
     }),
     RabbitMqModule.forRoot({
