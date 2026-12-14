@@ -44,6 +44,11 @@ function matchesPrefix(path: string, prefix: string): boolean {
 export function resolveRoute(_method: string, path: string): RouteMatch | null {
   const normalized = normalizePath(path);
 
+  // Never proxy internal service-to-service endpoints through the public API Gateway.
+  if (normalized.includes('/internal/') || normalized.endsWith('/internal')) {
+    return null;
+  }
+
   for (const entry of ROUTE_TABLE) {
     if (matchesPrefix(normalized, entry.prefix)) {
       return {
