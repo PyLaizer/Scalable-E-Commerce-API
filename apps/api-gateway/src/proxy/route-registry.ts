@@ -44,6 +44,11 @@ function matchesPrefix(path: string, prefix: string): boolean {
 export function resolveRoute(_method: string, path: string): RouteMatch | null {
   const normalized = normalizePath(path);
 
+  // Never proxy internal service-to-service endpoints through the public API Gateway.
+  if (normalized.includes('/internal/') || normalized.endsWith('/internal')) {
+    return null;
+  }
+
   for (const entry of ROUTE_TABLE) {
     if (matchesPrefix(normalized, entry.prefix)) {
       return {
@@ -84,6 +89,7 @@ export function isPublicRoute(method: string, path: string): boolean {
 }
 
 const ORDER_STATUS_PATCH_REGEX = /^\/api\/v1\/orders\/[^/]+\/status$/;
+const PAYMENT_REFUND_POST_REGEX = /^\/api\/v1\/payments\/[^/]+\/refund$/;
 
 export function getRequiredRolesForRoute(method: string, path: string): UserRole[] {
   const upperMethod = method.toUpperCase();
@@ -98,6 +104,10 @@ export function getRequiredRolesForRoute(method: string, path: string): UserRole
   }
 
   if (upperMethod === 'PATCH' && ORDER_STATUS_PATCH_REGEX.test(normalized)) {
+    return [USER_ROLES.ADMIN];
+  }
+
+  if (upperMethod === 'POST' && PAYMENT_REFUND_POST_REGEX.test(normalized)) {
     return [USER_ROLES.ADMIN];
   }
 
