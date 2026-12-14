@@ -22,6 +22,11 @@ import { ProductsModule } from './products/products.module';
 import { StorageModule } from './storage/storage.module';
 
 const bootstrapConfig = loadCatalogConfig();
+const serviceHost = process.env['SERVICE_HOST'] ?? 'localhost';
+const consulHealthHost =
+  process.env['CONSUL_HEALTH_HOST'] ??
+  process.env['SERVICE_HOST'] ??
+  'host.docker.internal';
 
 @Module({
   imports: [
@@ -37,10 +42,10 @@ const bootstrapConfig = loadCatalogConfig();
       service: {
         id: `product-catalog-service-${bootstrapConfig.port}`,
         name: 'product-catalog-service',
-        address: 'localhost',
+        address: serviceHost,
         port: bootstrapConfig.port,
         tags: ['catalog', 'products', 'categories', 'inventory'],
-        healthCheckUrl: `http://host.docker.internal:${bootstrapConfig.port}/health`,
+        healthCheckUrl: `http://${consulHealthHost}:${bootstrapConfig.port}/health`,
       },
     }),
     RabbitMqModule.forRoot({

@@ -46,3 +46,44 @@ jobs:
 
       - name: Test
         run: pnpm test
+
+  docker-validate:
+    name: Validate Docker Compose & Build Gateway Image
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate infra/docker-compose.yml
+        run: docker compose -f infra/docker-compose.yml config --quiet
+
+      - name: Validate root docker-compose.yml
+        run: docker compose config --quiet
+
+      - name: Validate infra/docker-compose.observability.yml
+        run: docker compose -f infra/docker-compose.observability.yml config --quiet
+
+      - name: Build api-gateway Docker image
+        run: docker build -f infra/docker/service.Dockerfile --build-arg SERVICE_NAME=api-gateway -t ecommerce-api-gateway:ci .
+
+  security-audit:
+    name: Dependency Security Audit
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'pnpm'
+
+      - name: Run pnpm audit (high+)
+        continue-on-error: true
+        run: pnpm audit --audit-level=high

@@ -25,6 +25,11 @@ import { REDIS_CLIENT, RedisModule } from './redis/redis.module';
 import { RedisThrottlerStorage } from './throttler/redis-throttler.storage';
 
 const bootstrapConfig = loadGatewayConfig();
+const serviceHost = process.env['SERVICE_HOST'] ?? 'localhost';
+const consulHealthHost =
+  process.env['CONSUL_HEALTH_HOST'] ??
+  process.env['SERVICE_HOST'] ??
+  'host.docker.internal';
 
 @Module({
   imports: [
@@ -40,10 +45,10 @@ const bootstrapConfig = loadGatewayConfig();
       service: {
         id: `api-gateway-${bootstrapConfig.port}`,
         name: 'api-gateway',
-        address: 'localhost',
+        address: serviceHost,
         port: bootstrapConfig.port,
         tags: ['gateway', 'edge'],
-        healthCheckUrl: `http://host.docker.internal:${bootstrapConfig.port}/health`,
+        healthCheckUrl: `http://${consulHealthHost}:${bootstrapConfig.port}/health`,
       },
     }),
     RedisModule,

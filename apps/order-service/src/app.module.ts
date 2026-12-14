@@ -16,6 +16,11 @@ import { PrismaModule } from './prisma/prisma.module';
 import { OrderSagaModule } from './saga/order-saga.module';
 
 const bootstrapConfig = loadOrderConfig();
+const serviceHost = process.env['SERVICE_HOST'] ?? 'localhost';
+const consulHealthHost =
+  process.env['CONSUL_HEALTH_HOST'] ??
+  process.env['SERVICE_HOST'] ??
+  'host.docker.internal';
 
 @Module({
   imports: [
@@ -31,10 +36,10 @@ const bootstrapConfig = loadOrderConfig();
       service: {
         id: `order-service-${bootstrapConfig.port}`,
         name: 'order-service',
-        address: 'localhost',
+        address: serviceHost,
         port: bootstrapConfig.port,
         tags: ['orders', 'checkout', 'saga'],
-        healthCheckUrl: `http://host.docker.internal:${bootstrapConfig.port}/health`,
+        healthCheckUrl: `http://${consulHealthHost}:${bootstrapConfig.port}/health`,
       },
     }),
     RabbitMqModule.forRoot({
