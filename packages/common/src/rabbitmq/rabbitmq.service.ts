@@ -23,6 +23,9 @@ import {
 } from './rabbitmq.types';
 
 const DEFAULT_PREFETCH = 10;
+const DEFAULT_MAX_CONNECT_ATTEMPTS = 5;
+const DEFAULT_INITIAL_RETRY_DELAY_MS = 500;
+const MAX_RETRY_DELAY_MS = 5000;
 
 @Injectable()
 export class RabbitMqService implements OnModuleInit, OnApplicationShutdown {
@@ -36,13 +39,41 @@ export class RabbitMqService implements OnModuleInit, OnApplicationShutdown {
   ) {}
 
   async onModuleInit(): Promise<void> {
-    try {
-      await this.connect();
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.logger.warn(
-        `Failed to connect to RabbitMQ for service "${this.options.serviceName}": ${message}`,
-      );
+    const maxAttempts = Math.max(
+      1,
+      this.options.maxConnectAttempts ?? DEFAULT_MAX_CONNECT_ATTEMPTS,
+    );
+    const initialDelayMs = Math.max(
+      0,
+      this.options.initialRetryDelayMs ?? DEFAULT_INITIAL_RETRY_DELAY_MS,
+    );
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        await this.connect();
+        return;
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (attempt >= maxAttempts) {
+          this.logger.warn(
+            `Failed to connect to RabbitMQ for service "${this.options.serviceName}" after ${maxAttempts} attempt(s): ${message}`,
+          );
+          return;
+        }
+
+        const delayMs = Math.min(
+          initialDelayMs * 2 ** (attempt - 1),
+          MAX_RETRY_DELAY_MS,
+        );
+        this.logger.warn(
+          `RabbitMQ connection attempt ${attempt}/${maxAttempts} failed for "${this.options.serviceName}" (${message}); retrying in ${delayMs}ms`,
+        );
+        if (delayMs > 0) {
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, delayMs);
+          });
+        }
+      }
     }
   }
 
