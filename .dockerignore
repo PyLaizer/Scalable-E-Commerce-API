@@ -1,0 +1,27 @@
+# Dependencies
+node_modules
+**/node_modules
+
+# Build outputs
+dist
+**/dist
+.turbo
+coverage
+
+# Prisma generated clients (regenerated during Docker build)
+**/src/generated/prisma
+
+# Git & CI
+.git
+.github
+
+# Documentation
+docs
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log

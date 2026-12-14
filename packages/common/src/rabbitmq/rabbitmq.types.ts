@@ -4,6 +4,8 @@ export interface RabbitMqModuleOptions {
   url: string;
   serviceName: string;
   prefetch?: number;
+  maxConnectAttempts?: number;
+  initialRetryDelayMs?: number;
 }
 
 export const RABBITMQ_MODULE_OPTIONS = Symbol('RABBITMQ_MODULE_OPTIONS');
