@@ -181,12 +181,34 @@ describe('RabbitMqService', () => {
       expect(mockChannel.prefetch).toHaveBeenCalledWith(10);
     });
 
-    it('does not throw during onModuleInit when RabbitMQ is unreachable', async () => {
-      connectMock.mockRejectedValueOnce(new Error('ECONNREFUSED'));
-      const service = new RabbitMqService(baseOptions);
+    it('does not throw during onModuleInit when RabbitMQ is unreachable after retries', async () => {
+      connectMock.mockRejectedValue(new Error('ECONNREFUSED'));
+      const service = new RabbitMqService({
+        ...baseOptions,
+        maxConnectAttempts: 3,
+        initialRetryDelayMs: 0,
+      });
 
       await expect(service.onModuleInit()).resolves.toBeUndefined();
+      expect(connectMock).toHaveBeenCalledTimes(3);
       expect(service.checkHealth()).toBe(false);
+    });
+
+    it('retries during onModuleInit and connects when RabbitMQ becomes available', async () => {
+      connectMock
+        .mockRejectedValueOnce(new Error('ECONNREFUSED'))
+        .mockRejectedValueOnce(new Error('ECONNREFUSED'))
+        .mockResolvedValueOnce(mockConnection as unknown as ChannelModel);
+
+      const service = new RabbitMqService({
+        ...baseOptions,
+        maxConnectAttempts: 4,
+        initialRetryDelayMs: 0,
+      });
+
+      await expect(service.onModuleInit()).resolves.toBeUndefined();
+      expect(connectMock).toHaveBeenCalledTimes(3);
+      expect(service.checkHealth()).toBe(true);
     });
   });
 
