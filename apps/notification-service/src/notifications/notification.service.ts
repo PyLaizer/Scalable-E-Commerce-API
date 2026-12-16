@@ -7,6 +7,7 @@ import {
   type OrderShippedPayload,
   type PaymentFailedPayload,
   type PaymentSucceededPayload,
+  type UserEmailVerificationRequestedPayload,
   type UserRegisteredPayload,
 } from '@ecommerce/contracts';
 import {
@@ -24,6 +25,7 @@ import {
   type UserContactPort,
 } from '../ports/user-contact.port';
 import {
+  buildEmailVerificationEmail,
   buildOrderCancelledEmail,
   buildOrderCreatedEmail,
   buildOrderShippedEmail,
@@ -82,6 +84,20 @@ export class NotificationService {
           lastName: payload.lastName,
         });
         const email = buildWelcomeEmail(payload);
+        await this.deliverEmail({
+          to: payload.email,
+          subject: email.subject,
+          html: email.html,
+          text: email.text,
+          correlationId: envelope.correlationId,
+        });
+        break;
+      }
+
+      case ROUTING_KEYS.USER_EMAIL_VERIFICATION_REQUESTED: {
+        const payload =
+          envelope.payload as UserEmailVerificationRequestedPayload;
+        const email = buildEmailVerificationEmail(payload);
         await this.deliverEmail({
           to: payload.email,
           subject: email.subject,

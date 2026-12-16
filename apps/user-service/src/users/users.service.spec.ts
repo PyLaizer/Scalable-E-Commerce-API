@@ -51,6 +51,8 @@ function createUserEntity(overrides: Partial<UserEntity> = {}): UserEntity {
     phone: '+1-555-0100',
     role: USER_ROLES.CUSTOMER,
     isActive: true,
+    emailVerified: false,
+    emailVerifiedAt: null,
     createdAt: now,
     updatedAt: now,
     ...overrides,
