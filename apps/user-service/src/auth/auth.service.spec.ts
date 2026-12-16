@@ -1,4 +1,10 @@
-import { ConflictException, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  HttpException,
+  HttpStatus,
+  UnauthorizedException,
+} from '@nestjs/common';
 import type { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import type { RabbitMqService } from '@ecommerce/common';
@@ -6,7 +12,11 @@ import { ROUTING_KEYS, USER_ROLES } from '@ecommerce/contracts';
 import type { UserServiceConfig } from '../config/user-service.config';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { UserEntity } from '../users/users.types';
-import { AuthService, hashRefreshToken } from './auth.service';
+import {
+  AuthService,
+  hashRefreshToken,
+  hashVerificationToken,
+} from './auth.service';
 
 jest.mock('bcryptjs', () => ({
   hash: jest.fn(),
@@ -14,9 +24,16 @@ jest.mock('bcryptjs', () => ({
 }));
 
 interface MockTransactionClient {
+  user?: {
+    update: jest.Mock;
+  };
   refreshToken: {
     create: jest.Mock;
     update: jest.Mock;
+    updateMany: jest.Mock;
+  };
+  emailVerificationToken?: {
+    create: jest.Mock;
     updateMany: jest.Mock;
   };
 }
@@ -25,9 +42,17 @@ interface MockPrismaService {
   user: {
     findUnique: jest.Mock;
     create: jest.Mock;
+    update: jest.Mock;
   };
   refreshToken: {
     findUnique: jest.Mock;
+    create: jest.Mock;
+    update: jest.Mock;
+    updateMany: jest.Mock;
+  };
+  emailVerificationToken: {
+    findUnique: jest.Mock;
+    findFirst: jest.Mock;
     create: jest.Mock;
     update: jest.Mock;
     updateMany: jest.Mock;
@@ -47,6 +72,9 @@ const TEST_CONFIG: UserServiceConfig = {
   consulHost: 'localhost',
   consulPort: 8500,
   rabbitmqUrl: 'amqp://guest:guest@localhost:5672',
+  frontendUrl: 'http://localhost:4000',
+  emailVerificationTtlSeconds: 24 * 60 * 60,
+  emailVerificationCooldownSeconds: 60,
 };
 
 function createUserEntity(overrides: Partial<UserEntity> = {}): UserEntity {
@@ -60,6 +88,8 @@ function createUserEntity(overrides: Partial<UserEntity> = {}): UserEntity {
     phone: '+1-555-0100',
     role: USER_ROLES.CUSTOMER,
     isActive: true,
+    emailVerified: false,
+    emailVerifiedAt: null,
     createdAt: now,
     updatedAt: now,
     ...overrides,
@@ -77,9 +107,17 @@ describe('AuthService', () => {
       user: {
         findUnique: jest.fn(),
         create: jest.fn(),
+        update: jest.fn(),
       },
       refreshToken: {
         findUnique: jest.fn(),
+        create: jest.fn(),
+        update: jest.fn(),
+        updateMany: jest.fn(),
+      },
+      emailVerificationToken: {
+        findUnique: jest.fn(),
+        findFirst: jest.fn(),
         create: jest.fn(),
         update: jest.fn(),
         updateMany: jest.fn(),
@@ -114,6 +152,15 @@ describe('AuthService', () => {
         .mockResolvedValueOnce('access-token-1')
         .mockResolvedValueOnce('refresh-token-1');
       prisma.refreshToken.create.mockResolvedValue({ id: 'rt-1' });
+      const txClient: Partial<MockTransactionClient> = {
+        emailVerificationToken: {
+          updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+          create: jest.fn().mockResolvedValue({ id: 'evt-1' }),
+        },
+      };
+      prisma.$transaction.mockImplementation(
+        async (cb: (tx: Partial<MockTransactionClient>) => Promise<unknown>) => cb(txClient),
+      );
 
       const result = await service.register(
         {
@@ -151,6 +198,19 @@ describe('AuthService', () => {
       expect(result.refreshToken).toBe('refresh-token-1');
       expect(result.user).not.toHaveProperty('passwordHash');
       expect(result.user.email).toBe('jane.doe@example.com');
+      expect(result.user.emailVerified).toBe(false);
+      expect(rabbitMqService.publish).toHaveBeenCalledWith(
+        ROUTING_KEYS.USER_EMAIL_VERIFICATION_REQUESTED,
+        expect.objectContaining({
+          userId: createdUser.id,
+          email: createdUser.email,
+          firstName: createdUser.firstName,
+          verificationUrl: expect.stringContaining(
+            'http://localhost:4000/verify-email?token=',
+          ),
+        }),
+        'corr-123',
+      );
     });
 
     it('throws ConflictException (409) when email is already registered', async () => {
@@ -356,6 +416,133 @@ describe('AuthService', () => {
         data: { revokedAt: expect.any(Date) },
       });
       expect(result).toEqual({ message: 'All sessions revoked successfully' });
+    });
+  });
+
+  describe('email verification', () => {
+    it('verifies email with a valid single-use token and marks user verified', async () => {
+      const rawToken = 'a'.repeat(64);
+      const user = createUserEntity({ emailVerified: false, emailVerifiedAt: null });
+      prisma.emailVerificationToken.findUnique.mockResolvedValue({
+        id: 'ver-1',
+        userId: user.id,
+        tokenHash: hashVerificationToken(rawToken),
+        expiresAt: new Date(Date.now() + 60_000),
+        usedAt: null,
+        createdAt: new Date(),
+        user,
+      });
+
+      const txUserUpdate = jest.fn().mockResolvedValue({ ...user, emailVerified: true });
+      const txTokenUpdateMany = jest.fn().mockResolvedValue({ count: 1 });
+      prisma.$transaction.mockImplementation(
+        async (cb: (tx: Partial<MockTransactionClient>) => Promise<unknown>) =>
+          cb({
+            user: { update: txUserUpdate },
+            emailVerificationToken: {
+              create: jest.fn(),
+              updateMany: txTokenUpdateMany,
+            },
+          }),
+      );
+
+      const result = await service.verifyEmail({ token: rawToken });
+
+      expect(txUserUpdate).toHaveBeenCalledWith({
+        where: { id: user.id },
+        data: {
+          emailVerified: true,
+          emailVerifiedAt: expect.any(Date),
+        },
+      });
+      expect(txTokenUpdateMany).toHaveBeenCalledWith({
+        where: { userId: user.id, usedAt: null },
+        data: { usedAt: expect.any(Date) },
+      });
+      expect(result.emailVerified).toBe(true);
+      expect(result.message).toBe('Email verified successfully');
+    });
+
+    it('throws BadRequestException (400) when verification token is expired or already used', async () => {
+      prisma.emailVerificationToken.findUnique.mockResolvedValue({
+        id: 'ver-expired',
+        userId: 'user-1',
+        tokenHash: hashVerificationToken('b'.repeat(64)),
+        expiresAt: new Date(Date.now() - 1_000),
+        usedAt: null,
+        createdAt: new Date(),
+        user: createUserEntity(),
+      });
+
+      await expect(service.verifyEmail({ token: 'b'.repeat(64) })).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+    });
+
+    it('resends verification email when user is unverified and cooldown has elapsed', async () => {
+      const user = createUserEntity({ emailVerified: false });
+      prisma.user.findUnique.mockResolvedValue(user);
+      prisma.emailVerificationToken.findFirst.mockResolvedValue({
+        id: 'old-ver',
+        userId: user.id,
+        tokenHash: 'hash',
+        expiresAt: new Date(Date.now() + 3600_000),
+        usedAt: null,
+        createdAt: new Date(Date.now() - 120_000),
+      });
+
+      const txClient: Partial<MockTransactionClient> = {
+        emailVerificationToken: {
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+          create: jest.fn().mockResolvedValue({ id: 'new-ver' }),
+        },
+      };
+      prisma.$transaction.mockImplementation(
+        async (cb: (tx: Partial<MockTransactionClient>) => Promise<unknown>) => cb(txClient),
+      );
+
+      const result = await service.resendVerification(user.id, 'corr-resend');
+
+      expect(result.message).toBe('Verification email sent');
+      expect(rabbitMqService.publish).toHaveBeenCalledWith(
+        ROUTING_KEYS.USER_EMAIL_VERIFICATION_REQUESTED,
+        expect.objectContaining({
+          userId: user.id,
+          email: user.email,
+        }),
+        'corr-resend',
+      );
+    });
+
+    it('throws BadRequestException (400) on resend when email is already verified', async () => {
+      prisma.user.findUnique.mockResolvedValue(
+        createUserEntity({ emailVerified: true, emailVerifiedAt: new Date() }),
+      );
+
+      await expect(service.resendVerification('user-1')).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+    });
+
+    it('throws 429 Too Many Requests when resending inside cooldown window', async () => {
+      const user = createUserEntity({ emailVerified: false });
+      prisma.user.findUnique.mockResolvedValue(user);
+      prisma.emailVerificationToken.findFirst.mockResolvedValue({
+        id: 'recent-ver',
+        userId: user.id,
+        tokenHash: 'hash',
+        expiresAt: new Date(Date.now() + 3600_000),
+        usedAt: null,
+        createdAt: new Date(Date.now() - 10_000),
+      });
+
+      try {
+        await service.resendVerification(user.id);
+        fail('Expected TOO_MANY_REQUESTS exception');
+      } catch (error) {
+        expect(error).toBeInstanceOf(HttpException);
+        expect((error as HttpException).getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS);
+      }
     });
   });
 });

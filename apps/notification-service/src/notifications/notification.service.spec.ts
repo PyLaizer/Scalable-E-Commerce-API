@@ -7,6 +7,7 @@ import {
   type PaymentFailedPayload,
   type PaymentSucceededPayload,
   type RoutingKey,
+  type UserEmailVerificationRequestedPayload,
   type UserRegisteredPayload,
 } from '@ecommerce/contracts';
 import type { DedupStorePort } from '../ports/dedup-store.port';
@@ -103,6 +104,35 @@ describe('NotificationService', () => {
     );
     expect(smsPort.sendSms).not.toHaveBeenCalled();
     expect(dedupStore.markProcessed).toHaveBeenCalledWith('evt-123');
+  });
+
+  it('sends verification email and marks processed on user.email_verification_requested', async () => {
+    const payload: UserEmailVerificationRequestedPayload = {
+      userId: 'user-1',
+      email: 'ada@example.com',
+      firstName: 'Ada',
+      verificationUrl: 'http://localhost:4000/verify-email?token=abc123',
+      expiresAt: '2026-01-16T10:00:00.000Z',
+    };
+    const envelope = makeEnvelope(
+      ROUTING_KEYS.USER_EMAIL_VERIFICATION_REQUESTED,
+      payload,
+      { eventId: 'evt-verify-1' },
+    );
+
+    await service.handleEvent(envelope);
+
+    expect(emailPort.sendEmail).toHaveBeenCalledTimes(1);
+    expect(emailPort.sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: 'ada@example.com',
+        subject: expect.stringContaining('Verify your email'),
+        html: expect.stringContaining('http://localhost:4000/verify-email?token=abc123'),
+        text: expect.stringContaining('http://localhost:4000/verify-email?token=abc123'),
+        correlationId: 'corr-456',
+      }),
+    );
+    expect(dedupStore.markProcessed).toHaveBeenCalledWith('evt-verify-1');
   });
 
   it('resolves contact, sends order created email, and marks processed on order.created', async () => {

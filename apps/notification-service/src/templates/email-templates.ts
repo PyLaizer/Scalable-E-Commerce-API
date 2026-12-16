@@ -3,6 +3,7 @@ import type {
   OrderShippedPayload,
   PaymentFailedPayload,
   PaymentSucceededPayload,
+  UserEmailVerificationRequestedPayload,
   UserRegisteredPayload,
 } from '@ecommerce/contracts';
 
@@ -95,6 +96,39 @@ export function buildWelcomeEmail(payload: UserRegisteredPayload): RenderedEmail
     `Registered email: ${payload.email}`,
     '',
     'Happy shopping!',
+  ].join('\n');
+
+  return {
+    subject,
+    html: wrapHtmlLayout(subject, bodyHtml),
+    text,
+  };
+}
+
+export function buildEmailVerificationEmail(
+  payload: UserEmailVerificationRequestedPayload,
+): RenderedEmail {
+  const safeFirstName = escapeHtml(payload.firstName);
+  const safeUrl = escapeHtml(payload.verificationUrl);
+  const safeExpiresAt = escapeHtml(payload.expiresAt);
+  const subject = 'Verify your email address — Scalable E-Commerce';
+
+  const bodyHtml = [
+    `<h1 style="margin:0 0 12px;font-size:22px;color:#111827;">Verify your email, ${safeFirstName}</h1>`,
+    '<p style="margin:0 0 16px;">Please confirm your email address by clicking the button below.</p>',
+    `<p style="margin:0 0 20px;"><a href="${safeUrl}" style="display:inline-block;background-color:#111827;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:6px;font-weight:600;">Verify Email Address</a></p>`,
+    '<p style="margin:0 0 8px;font-size:13px;color:#4b5563;">Or copy and paste this link into your browser:</p>',
+    `<p style="margin:0 0 16px;font-size:13px;word-break:break-all;color:#1d4ed8;">${safeUrl}</p>`,
+    `<p style="margin:0;font-size:12px;color:#6b7280;">This link expires at ${safeExpiresAt}. If you did not request this email, you can safely ignore it.</p>`,
+  ].join('');
+
+  const text = [
+    `Hi ${payload.firstName},`,
+    '',
+    'Please verify your email address by opening the link below:',
+    payload.verificationUrl,
+    '',
+    `This link expires at ${payload.expiresAt}. If you did not request this email, you can safely ignore it.`,
   ].join('\n');
 
   return {

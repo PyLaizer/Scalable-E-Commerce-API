@@ -70,6 +70,7 @@ export function isPublicRoute(method: string, path: string): boolean {
       normalized === '/api/v1/auth/register' ||
       normalized === '/api/v1/auth/login' ||
       normalized === '/api/v1/auth/refresh' ||
+      normalized === '/api/v1/auth/verify-email' ||
       normalized === '/api/v1/payments/webhook'
     ) {
       return true;

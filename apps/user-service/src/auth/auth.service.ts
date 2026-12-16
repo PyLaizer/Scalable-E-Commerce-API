@@ -1,9 +1,13 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
+  BadRequestException,
   ConflictException,
+  HttpException,
+  HttpStatus,
   Inject,
   Injectable,
   Logger,
+  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -12,6 +16,7 @@ import { RabbitMqService } from '@ecommerce/common';
 import {
   ROUTING_KEYS,
   USER_ROLES,
+  type UserEmailVerificationRequestedPayload,
   type UserRegisteredPayload,
   type UserRole,
 } from '@ecommerce/contracts';
@@ -21,11 +26,18 @@ import {
 } from '../config/user-service.config';
 import { PrismaService } from '../prisma/prisma.service';
 import { toSanitizedUser } from '../users/users.types';
-import type { AuthResponse, JwtTokenPayload, TokenPair } from './auth.types';
+import type {
+  AuthResponse,
+  JwtTokenPayload,
+  ResendVerificationResponse,
+  TokenPair,
+  VerifyEmailResponse,
+} from './auth.types';
 import type { LoginDto } from './dto/login.dto';
 import type { LogoutDto } from './dto/logout.dto';
 import type { RefreshTokenDto } from './dto/refresh-token.dto';
 import type { RegisterDto } from './dto/register.dto';
+import type { VerifyEmailDto } from './dto/verify-email.dto';
 
 const BCRYPT_SALT_ROUNDS = 12;
 const DEFAULT_ACCESS_TTL_SECONDS = 15 * 60;
@@ -61,6 +73,10 @@ export function parseDurationToSeconds(
 }
 
 export function hashRefreshToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+export function hashVerificationToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 
@@ -123,6 +139,8 @@ export class AuthService {
       eventPayload,
       correlationId,
     );
+
+    await this.issueEmailVerificationToken(user, correlationId);
 
     return {
       user: toSanitizedUser(user),
@@ -240,6 +258,158 @@ export class AuthService {
     });
 
     return { message: 'All sessions revoked successfully' };
+  }
+
+  async resendVerification(
+    userId: string,
+    correlationId?: string,
+  ): Promise<ResendVerificationResponse> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+    });
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    if (!user.isActive) {
+      throw new UnauthorizedException('Account is inactive');
+    }
+
+    if (user.emailVerified) {
+      throw new BadRequestException('Email is already verified');
+    }
+
+    const latestToken = await this.prisma.emailVerificationToken.findFirst({
+      where: { userId: user.id },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (latestToken) {
+      const elapsedSeconds = Math.floor(
+        (Date.now() - latestToken.createdAt.getTime()) / 1000,
+      );
+      const remainingSeconds =
+        this.config.emailVerificationCooldownSeconds - elapsedSeconds;
+      if (remainingSeconds > 0) {
+        throw new HttpException(
+          {
+            statusCode: HttpStatus.TOO_MANY_REQUESTS,
+            message: `Please wait ${remainingSeconds}s before requesting another verification email`,
+            retryAfterSeconds: remainingSeconds,
+          },
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+    }
+
+    const expiresAt = await this.issueEmailVerificationToken(user, correlationId);
+
+    return {
+      message: 'Verification email sent',
+      expiresAt: expiresAt.toISOString(),
+    };
+  }
+
+  async verifyEmail(dto: VerifyEmailDto): Promise<VerifyEmailResponse> {
+    const rawToken = dto.token.trim();
+    const tokenHash = hashVerificationToken(rawToken);
+    const now = new Date();
+
+    const record = await this.prisma.emailVerificationToken.findUnique({
+      where: { tokenHash },
+      include: { user: true },
+    });
+
+    if (
+      !record ||
+      record.usedAt !== null ||
+      record.expiresAt.getTime() <= now.getTime() ||
+      !record.user ||
+      !record.user.isActive
+    ) {
+      throw new BadRequestException('Invalid or expired verification token');
+    }
+
+    if (record.user.emailVerified) {
+      await this.prisma.emailVerificationToken.update({
+        where: { id: record.id },
+        data: { usedAt: now },
+      });
+
+      return {
+        message: 'Email is already verified',
+        emailVerified: true,
+        emailVerifiedAt: (record.user.emailVerifiedAt ?? now).toISOString(),
+      };
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: record.userId },
+        data: {
+          emailVerified: true,
+          emailVerifiedAt: now,
+        },
+      });
+
+      await tx.emailVerificationToken.updateMany({
+        where: { userId: record.userId, usedAt: null },
+        data: { usedAt: now },
+      });
+    });
+
+    return {
+      message: 'Email verified successfully',
+      emailVerified: true,
+      emailVerifiedAt: now.toISOString(),
+    };
+  }
+
+  private async issueEmailVerificationToken(
+    user: { id: string; email: string; firstName: string },
+    correlationId?: string,
+  ): Promise<Date> {
+    const now = new Date();
+    const rawToken = randomBytes(32).toString('hex');
+    const tokenHash = hashVerificationToken(rawToken);
+    const expiresAt = new Date(
+      now.getTime() + this.config.emailVerificationTtlSeconds * 1000,
+    );
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.emailVerificationToken.updateMany({
+        where: { userId: user.id, usedAt: null },
+        data: { usedAt: now },
+      });
+
+      await tx.emailVerificationToken.create({
+        data: {
+          userId: user.id,
+          tokenHash,
+          expiresAt,
+        },
+      });
+    });
+
+    const baseFrontendUrl = this.config.frontendUrl.replace(/\/+$/, '');
+    const verificationUrl = `${baseFrontendUrl}/verify-email?token=${encodeURIComponent(rawToken)}`;
+
+    const payload: UserEmailVerificationRequestedPayload = {
+      userId: user.id,
+      email: user.email,
+      firstName: user.firstName,
+      verificationUrl,
+      expiresAt: expiresAt.toISOString(),
+    };
+
+    await this.rabbitMqService.publish<UserEmailVerificationRequestedPayload>(
+      ROUTING_KEYS.USER_EMAIL_VERIFICATION_REQUESTED,
+      payload,
+      correlationId,
+    );
+
+    return expiresAt;
   }
 
   private async generateTokenPair(

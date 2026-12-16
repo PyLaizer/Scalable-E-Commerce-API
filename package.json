@@ -24,6 +24,7 @@
     "obs:up": "docker compose -f infra/docker-compose.observability.yml up -d",
     "obs:down": "docker compose -f infra/docker-compose.observability.yml down",
     "prisma:push:all": "pnpm --filter @ecommerce/user-service exec prisma db push && pnpm --filter @ecommerce/order-service exec prisma db push && pnpm --filter @ecommerce/payment-service exec prisma db push",
+    "seed:admin": "pnpm --filter @ecommerce/user-service run seed",
     "smoke:test": "node scripts/smoke-test.mjs"
   },
   "devDependencies": {

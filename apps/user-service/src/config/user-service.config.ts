@@ -12,6 +12,9 @@ export interface UserServiceConfig {
   consulHost: string;
   consulPort: number;
   rabbitmqUrl: string;
+  frontendUrl: string;
+  emailVerificationTtlSeconds: number;
+  emailVerificationCooldownSeconds: number;
 }
 
 export const USER_SERVICE_CONFIG = Symbol('USER_SERVICE_CONFIG');
@@ -42,6 +45,15 @@ export function loadUserServiceConfig(
     consulHost: env['CONSUL_HOST'] ?? 'localhost',
     consulPort: parsePositiveInt(env['CONSUL_PORT'], 8500),
     rabbitmqUrl: env['RABBITMQ_URL'] ?? 'amqp://guest:guest@localhost:5672',
+    frontendUrl: env['FRONTEND_URL'] ?? 'http://localhost:4000',
+    emailVerificationTtlSeconds: parsePositiveInt(
+      env['EMAIL_VERIFICATION_TTL_SECONDS'],
+      24 * 60 * 60,
+    ),
+    emailVerificationCooldownSeconds: parsePositiveInt(
+      env['EMAIL_VERIFICATION_COOLDOWN_SECONDS'],
+      60,
+    ),
   };
 }
 
