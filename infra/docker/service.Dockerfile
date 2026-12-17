@@ -5,10 +5,12 @@
 #     --build-arg SERVICE_NAME=api-gateway .
 # =============================================================================
 
+ARG NODE_IMAGE=node:22-alpine
+
 # -----------------------------------------------------------------------------
 # Stage 1: Base runtime + pnpm toolchain
 # -----------------------------------------------------------------------------
-FROM node:22-alpine AS base
+FROM ${NODE_IMAGE} AS base
 
 RUN apk add --no-cache openssl \
   && npm install -g pnpm@12.26.0
@@ -49,7 +51,7 @@ RUN pnpm --filter "@ecommerce/${SERVICE_NAME}" --if-present run prisma:generate 
 # -----------------------------------------------------------------------------
 # Stage 3: Minimal production runner
 # -----------------------------------------------------------------------------
-FROM node:22-alpine AS runner
+FROM ${NODE_IMAGE} AS runner
 
 ARG SERVICE_NAME
 

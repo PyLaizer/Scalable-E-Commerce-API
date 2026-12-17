@@ -65,7 +65,7 @@ jobs:
         run: docker compose -f infra/docker-compose.observability.yml config --quiet
 
       - name: Build api-gateway Docker image
-        run: docker build -f infra/docker/service.Dockerfile --build-arg SERVICE_NAME=api-gateway -t ecommerce-api-gateway:ci .
+        run: docker build -f infra/docker/service.Dockerfile --build-arg SERVICE_NAME=api-gateway --build-arg NODE_IMAGE=public.ecr.aws/docker/library/node:22-alpine -t ecommerce-api-gateway:ci .
 
   security-audit:
     name: Dependency Security Audit
