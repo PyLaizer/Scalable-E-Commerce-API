@@ -134,6 +134,36 @@ describe('CategoriesService', () => {
     });
   });
 
+  describe('listAllAdmin', () => {
+    it('queries all, active, or inactive categories directly without touching public cache', async () => {
+      const exec = jest.fn().mockResolvedValue([
+        {
+          _id: categoryId,
+          name: 'Archived Electronics',
+          slug: 'archived-electronics',
+          parentId: null,
+          image: null,
+          isActive: false,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ]);
+      const sort = jest.fn().mockReturnValue({ exec });
+      categoryModel.find.mockReturnValue({ sort });
+
+      const allResult = await service.listAllAdmin('all');
+      expect(categoryModel.find).toHaveBeenCalledWith({});
+      expect(allResult[0]?.isActive).toBe(false);
+
+      await service.listAllAdmin('inactive');
+      expect(categoryModel.find).toHaveBeenCalledWith({ isActive: false });
+
+      await service.listAllAdmin('active');
+      expect(categoryModel.find).toHaveBeenCalledWith({ isActive: true });
+      expect(cache.get).not.toHaveBeenCalled();
+    });
+  });
+
   describe('create', () => {
     it('throws ConflictException when category slug already exists', async () => {
       categoryModel.findOne.mockReturnValue({

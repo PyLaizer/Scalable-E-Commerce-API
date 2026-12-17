@@ -32,6 +32,7 @@ import {
 } from '../storage/storage.port';
 import type { AttachProductImageDto } from './dto/attach-product-image.dto';
 import type { CreateProductDto } from './dto/create-product.dto';
+import type { QueryAdminProductsDto } from './dto/query-admin-products.dto';
 import type { QueryProductsDto } from './dto/query-products.dto';
 import type { RequestImageUploadDto } from './dto/request-image-upload.dto';
 import type { UpdateInventoryDto } from './dto/update-inventory.dto';
@@ -81,11 +82,33 @@ export class ProductsService {
   async findAll(
     query: QueryProductsDto,
   ): Promise<PaginatedResponse<ProductView>> {
+    return this.queryProducts(query, true);
+  }
+
+  async findAllAdmin(
+    query: QueryAdminProductsDto,
+  ): Promise<PaginatedResponse<ProductView>> {
+    const isActiveFilter =
+      query.status === 'active'
+        ? true
+        : query.status === 'inactive'
+          ? false
+          : undefined;
+    return this.queryProducts(query, isActiveFilter);
+  }
+
+  private async queryProducts(
+    query: QueryProductsDto,
+    isActiveFilter: boolean | undefined,
+  ): Promise<PaginatedResponse<ProductView>> {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
     const skip = (page - 1) * limit;
 
-    const filter: FilterQuery<ProductDocument> = { isActive: true };
+    const filter: FilterQuery<ProductDocument> = {};
+    if (isActiveFilter !== undefined) {
+      filter.isActive = isActiveFilter;
+    }
 
     if (query.categoryId) {
       filter.categoryId = new Types.ObjectId(query.categoryId);

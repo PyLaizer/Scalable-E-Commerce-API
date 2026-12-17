@@ -412,4 +412,42 @@ describe('ProductsService', () => {
       expect(storage.getObjectHeader).not.toHaveBeenCalled();
     });
   });
+
+  describe('findAllAdmin', () => {
+    it('supports status=all and status=inactive filtering', async () => {
+      const exec = jest.fn().mockResolvedValue([
+        {
+          _id: productId,
+          sku: 'SKU-OLD',
+          name: 'Discontinued Keyboard',
+          slug: 'discontinued-keyboard',
+          description: 'Archived item',
+          priceCents: 9900,
+          currency: 'USD',
+          categoryId,
+          attributes: {},
+          images: [],
+          stockQuantity: 0,
+          reservedQuantity: 0,
+          isActive: false,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ]);
+      const limit = jest.fn().mockReturnValue({ exec });
+      const skip = jest.fn().mockReturnValue({ limit });
+      const sort = jest.fn().mockReturnValue({ skip });
+      productModel.find.mockReturnValue({ sort });
+      productModel.countDocuments.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(1),
+      });
+
+      const allRes = await service.findAllAdmin({ status: 'all' });
+      expect(productModel.find).toHaveBeenCalledWith({});
+      expect(allRes.items[0]?.isActive).toBe(false);
+
+      await service.findAllAdmin({ status: 'inactive' });
+      expect(productModel.find).toHaveBeenCalledWith({ isActive: false });
+    });
+  });
 });

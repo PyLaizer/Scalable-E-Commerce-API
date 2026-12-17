@@ -30,6 +30,7 @@ import {
   type StoragePort,
 } from '../storage/storage.port';
 import type { CreateCategoryDto } from './dto/create-category.dto';
+import type { AdminStatusFilter } from './dto/query-admin-categories.dto';
 import type { SetCategoryImageDto } from './dto/set-category-image.dto';
 import type { UpdateCategoryDto } from './dto/update-category.dto';
 
@@ -83,6 +84,24 @@ export class CategoriesService {
     const views = categories.map((category) => this.toView(category));
     await this.cache.set(CATALOG_CACHE_KEYS.CATEGORIES_ACTIVE, views);
     return views;
+  }
+
+  async listAllAdmin(
+    status: AdminStatusFilter = 'all',
+  ): Promise<CategoryView[]> {
+    const filter =
+      status === 'active'
+        ? { isActive: true }
+        : status === 'inactive'
+          ? { isActive: false }
+          : {};
+
+    const categories = await this.categoryModel
+      .find(filter)
+      .sort({ name: 1 })
+      .exec();
+
+    return categories.map((category) => this.toView(category));
   }
 
   async findByIdOrSlug(idOrSlug: string): Promise<CategoryView> {

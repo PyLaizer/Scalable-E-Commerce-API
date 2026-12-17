@@ -26,6 +26,7 @@ import type { PresignedUploadResult } from '../storage/storage.port';
 import { AttachProductImageDto } from './dto/attach-product-image.dto';
 import { BatchProductsDto } from './dto/batch-products.dto';
 import { CreateProductDto } from './dto/create-product.dto';
+import { QueryAdminProductsDto } from './dto/query-admin-products.dto';
 import { QueryProductsDto } from './dto/query-products.dto';
 import { RequestImageUploadDto } from './dto/request-image-upload.dto';
 import { UpdateInventoryDto } from './dto/update-inventory.dto';
@@ -44,6 +45,20 @@ export class ProductsController {
     @Query() query: QueryProductsDto,
   ): Promise<PaginatedResponse<ProductView>> {
     return this.productsService.findAll(query);
+  }
+
+  @Get('admin/all')
+  @UseGuards(GatewayAuthGuard, RolesGuard)
+  @Roles(USER_ROLES.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'List all products including inactive ones with filtering and pagination (Admin)',
+  })
+  @ApiResponse({ status: 200, description: 'Paginated list of products' })
+  findAllAdmin(
+    @Query() query: QueryAdminProductsDto,
+  ): Promise<PaginatedResponse<ProductView>> {
+    return this.productsService.findAllAdmin(query);
   }
 
   @Post('batch')
