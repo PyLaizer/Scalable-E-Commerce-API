@@ -20,11 +20,14 @@ import { USER_ROLES } from '@ecommerce/contracts';
 import { GatewayAuthGuard } from '../common/gateway-auth.guard';
 import { Roles } from '../common/roles.decorator';
 import { RolesGuard } from '../common/roles.guard';
+import { RequestImageUploadDto } from '../products/dto/request-image-upload.dto';
+import type { PresignedUploadResult } from '../storage/storage.port';
 import {
   CategoriesService,
   type CategoryView,
 } from './categories.service';
 import { CreateCategoryDto } from './dto/create-category.dto';
+import { SetCategoryImageDto } from './dto/set-category-image.dto';
 import { UpdateCategoryDto } from './dto/update-category.dto';
 
 @ApiTags('Categories')
@@ -85,5 +88,48 @@ export class CategoriesController {
   })
   deactivate(@Param('id') id: string): Promise<CategoryView> {
     return this.categoriesService.deactivate(id);
+  }
+
+  @Post(':id/image/upload-url')
+  @UseGuards(GatewayAuthGuard, RolesGuard)
+  @Roles(USER_ROLES.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Generate a presigned S3/MinIO upload URL for a category image (Admin)',
+  })
+  @ApiResponse({ status: 201, description: 'Presigned upload URL generated' })
+  requestImageUploadUrl(
+    @Param('id') id: string,
+    @Body() dto: RequestImageUploadDto,
+  ): Promise<PresignedUploadResult> {
+    return this.categoriesService.requestImageUploadUrl(id, dto);
+  }
+
+  @Patch(':id/image')
+  @UseGuards(GatewayAuthGuard, RolesGuard)
+  @Roles(USER_ROLES.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Attach or replace a category cover image (Admin)',
+  })
+  @ApiResponse({ status: 200, description: 'Category image updated' })
+  setImage(
+    @Param('id') id: string,
+    @Body() dto: SetCategoryImageDto,
+  ): Promise<CategoryView> {
+    return this.categoriesService.setImage(id, dto);
+  }
+
+  @Delete(':id/image')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(GatewayAuthGuard, RolesGuard)
+  @Roles(USER_ROLES.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Remove a category cover image and delete from storage (Admin)',
+  })
+  @ApiResponse({ status: 200, description: 'Category image removed' })
+  removeImage(@Param('id') id: string): Promise<CategoryView> {
+    return this.categoriesService.removeImage(id);
   }
 }

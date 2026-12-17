@@ -1,11 +1,12 @@
-import { ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { Model, Types } from 'mongoose';
 import {
   CATALOG_CACHE_KEYS,
   type CatalogCacheService,
 } from '../cache/catalog-cache.service';
-import type { CategoryDocument } from '../schemas/category.schema';
+import type { CategoryDocument, CategoryImage } from '../schemas/category.schema';
 import type { ProductDocument } from '../schemas/product.schema';
+import type { StoragePort } from '../storage/storage.port';
 import { CategoriesService, type CategoryView } from './categories.service';
 
 describe('CategoriesService', () => {
@@ -26,7 +27,22 @@ describe('CategoriesService', () => {
     set: jest.Mock;
     invalidateCategories: jest.Mock;
   };
+  let storage: {
+    createPresignedUploadUrl: jest.Mock;
+    getObjectHeader: jest.Mock;
+    deleteObject: jest.Mock;
+  };
   let service: CategoriesService;
+
+  const validPngHeader = (() => {
+    const buf = Buffer.alloc(24);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf, 0);
+    buf.writeUInt32BE(13, 8);
+    buf.write('IHDR', 12, 'ascii');
+    buf.writeUInt32BE(800, 16);
+    buf.writeUInt32BE(600, 20);
+    return buf;
+  })();
 
   beforeEach(() => {
     categoryModel = {
@@ -46,10 +62,21 @@ describe('CategoriesService', () => {
       invalidateCategories: jest.fn().mockResolvedValue(undefined),
     };
 
+    storage = {
+      createPresignedUploadUrl: jest.fn(),
+      getObjectHeader: jest.fn().mockResolvedValue({
+        contentType: 'image/png',
+        contentLength: 102400,
+        headerBytes: validPngHeader,
+      }),
+      deleteObject: jest.fn().mockResolvedValue(undefined),
+    };
+
     service = new CategoriesService(
       categoryModel as unknown as Model<CategoryDocument>,
       productModel as unknown as Model<ProductDocument>,
       cache as unknown as CatalogCacheService,
+      storage as unknown as StoragePort,
     );
   });
 
@@ -62,6 +89,7 @@ describe('CategoriesService', () => {
           slug: 'electronics',
           description: 'Gadgets',
           parentId: null,
+          image: null,
           isActive: true,
           createdAt: now.toISOString(),
           updatedAt: now.toISOString(),
@@ -85,6 +113,7 @@ describe('CategoriesService', () => {
           slug: 'electronics',
           description: 'Gadgets',
           parentId: null,
+          image: null,
           isActive: true,
           createdAt: now,
           updatedAt: now,
@@ -191,6 +220,110 @@ describe('CategoriesService', () => {
       expect(result.isActive).toBe(false);
       expect(save).toHaveBeenCalledTimes(1);
       expect(cache.invalidateCategories).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('category image upload, replace, and removal', () => {
+    it('generates presigned URL, sets image, replaces old image, and removes image', async () => {
+      const doc = {
+        _id: categoryId,
+        name: 'Electronics',
+        slug: 'electronics',
+        description: 'Gadgets',
+        parentId: null,
+        image: null as CategoryImage | null,
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+        save: jest.fn(),
+      };
+      doc.save.mockResolvedValue(doc);
+
+      categoryModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(doc),
+      });
+
+      storage.createPresignedUploadUrl.mockImplementation(
+        async (req: { key: string }) => ({
+          uploadUrl: `http://localhost:9000/signed/${req.key}`,
+          publicUrl: `http://localhost:9000/product-images/${req.key}`,
+          key: req.key,
+          expiresInSeconds: 300,
+        }),
+      );
+
+      const upload = await service.requestImageUploadUrl(
+        categoryId.toHexString(),
+        {
+          fileName: 'Electronics Banner.png',
+          contentType: 'image/png',
+          fileSize: 102400,
+        },
+      );
+
+      expect(upload.key).toMatch(
+        new RegExp(`^categories/${categoryId.toHexString()}/.+electronics-banner\\.png$`),
+      );
+
+      const firstAttached = await service.setImage(categoryId.toHexString(), {
+        key: upload.key,
+        url: upload.publicUrl,
+        alt: 'Electronics cover',
+      });
+
+      expect(firstAttached.image).toEqual({
+        key: upload.key,
+        url: upload.publicUrl,
+        alt: 'Electronics cover',
+      });
+
+      const secondKey = `categories/${categoryId.toHexString()}/new-cover.png`;
+      const replaced = await service.setImage(categoryId.toHexString(), {
+        key: secondKey,
+        url: `http://localhost:9000/product-images/${secondKey}`,
+        alt: 'Updated cover',
+      });
+
+      expect(replaced.image?.key).toBe(secondKey);
+      expect(storage.deleteObject).toHaveBeenCalledWith(upload.key);
+
+      const afterRemove = await service.removeImage(categoryId.toHexString());
+      expect(afterRemove.image).toBeNull();
+      expect(storage.deleteObject).toHaveBeenCalledWith(secondKey);
+    });
+
+    it('rejects disguised non-image upload and deletes the bad object from storage', async () => {
+      const doc = {
+        _id: categoryId,
+        name: 'Electronics',
+        slug: 'electronics',
+        parentId: null,
+        image: null as CategoryImage | null,
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+        save: jest.fn(),
+      };
+      categoryModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(doc),
+      });
+
+      const badKey = `categories/${categoryId.toHexString()}/disguised.png`;
+      storage.getObjectHeader.mockResolvedValueOnce({
+        contentType: 'image/png',
+        contentLength: 50,
+        headerBytes: Buffer.from('<script>alert(1)</script>', 'utf-8'),
+      });
+
+      await expect(
+        service.setImage(categoryId.toHexString(), {
+          key: badKey,
+          url: `http://localhost:9000/product-images/${badKey}`,
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(storage.deleteObject).toHaveBeenCalledWith(badKey);
+      expect(doc.save).not.toHaveBeenCalled();
     });
   });
 });
