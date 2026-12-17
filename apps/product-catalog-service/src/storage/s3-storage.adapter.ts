@@ -1,6 +1,7 @@
 import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common';
 import {
   DeleteObjectCommand,
+  GetObjectCommand,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
@@ -9,10 +10,12 @@ import {
   CATALOG_CONFIG,
   type CatalogConfig,
 } from '../config/catalog.config';
+import { MAX_IMAGE_FILE_SIZE_BYTES } from './image-validator';
 import type {
   PresignedUploadRequest,
   PresignedUploadResult,
   StoragePort,
+  StoredObjectHeader,
 } from './storage.port';
 
 const ALLOWED_IMAGE_MIME_TYPES = new Set<string>([
@@ -21,7 +24,40 @@ const ALLOWED_IMAGE_MIME_TYPES = new Set<string>([
   'image/webp',
 ]);
 
-const MAX_IMAGE_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MiB
+const DEFAULT_HEADER_READ_BYTES = 65_536;
+
+function parseTotalSizeFromContentRange(
+  contentRange: string | undefined,
+  fallbackLength: number | undefined,
+): number {
+  if (contentRange) {
+    const slashIndex = contentRange.lastIndexOf('/');
+    if (slashIndex !== -1) {
+      const parsed = Number.parseInt(contentRange.slice(slashIndex + 1), 10);
+      if (Number.isFinite(parsed) && parsed >= 0) {
+        return parsed;
+      }
+    }
+  }
+  return fallbackLength ?? 0;
+}
+
+function isNotFoundS3Error(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) {
+    return false;
+  }
+  const err = error as {
+    name?: string;
+    Code?: string;
+    $metadata?: { httpStatusCode?: number };
+  };
+  return (
+    err.name === 'NoSuchKey' ||
+    err.name === 'NotFound' ||
+    err.Code === 'NoSuchKey' ||
+    err.$metadata?.httpStatusCode === 404
+  );
+}
 
 @Injectable()
 export class S3StorageAdapter implements StoragePort {
@@ -83,6 +119,42 @@ export class S3StorageAdapter implements StoragePort {
       key: request.key,
       expiresInSeconds,
     };
+  }
+
+  async getObjectHeader(
+    key: string,
+    maxBytes = DEFAULT_HEADER_READ_BYTES,
+  ): Promise<StoredObjectHeader | null> {
+    try {
+      const safeMaxBytes = Math.max(1, Math.floor(maxBytes));
+      const response = await this.client.send(
+        new GetObjectCommand({
+          Bucket: this.config.s3.bucket,
+          Key: key,
+          Range: `bytes=0-${safeMaxBytes - 1}`,
+        }),
+      );
+
+      const bytes = response.Body
+        ? Buffer.from(await response.Body.transformToByteArray())
+        : Buffer.alloc(0);
+
+      const totalLength = parseTotalSizeFromContentRange(
+        response.ContentRange,
+        response.ContentLength ?? bytes.length,
+      );
+
+      return {
+        contentType: response.ContentType,
+        contentLength: totalLength,
+        headerBytes: bytes,
+      };
+    } catch (error: unknown) {
+      if (isNotFoundS3Error(error)) {
+        return null;
+      }
+      throw error;
+    }
   }
 
   async deleteObject(key: string): Promise<void> {
