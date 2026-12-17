@@ -30,6 +30,7 @@ import {
   type StoragePort,
 } from '../storage/storage.port';
 import type { CreateCategoryDto } from './dto/create-category.dto';
+import type { AdminStatusFilter } from './dto/query-admin-categories.dto';
 import type { SetCategoryImageDto } from './dto/set-category-image.dto';
 import type { UpdateCategoryDto } from './dto/update-category.dto';
 
@@ -85,6 +86,24 @@ export class CategoriesService {
     return views;
   }
 
+  async listAllAdmin(
+    status: AdminStatusFilter = 'all',
+  ): Promise<CategoryView[]> {
+    const filter =
+      status === 'active'
+        ? { isActive: true }
+        : status === 'inactive'
+          ? { isActive: false }
+          : {};
+
+    const categories = await this.categoryModel
+      .find(filter)
+      .sort({ name: 1 })
+      .exec();
+
+    return categories.map((category) => this.toView(category));
+  }
+
   async findByIdOrSlug(idOrSlug: string): Promise<CategoryView> {
     const normalized = idOrSlug.trim();
     const filter = Types.ObjectId.isValid(normalized)
@@ -107,6 +126,15 @@ export class CategoriesService {
 
     const existing = await this.categoryModel.findOne({ slug }).exec();
     if (existing) {
+      if (existing.isActive === false) {
+        throw new ConflictException({
+          statusCode: 409,
+          error: 'Conflict',
+          code: 'CATEGORY_ARCHIVED',
+          categoryId: existing._id.toHexString(),
+          message: `Category "${existing.name}" (slug "${slug}") was previously deactivated and archived. Reactivate it instead of creating a new one.`,
+        });
+      }
       throw new ConflictException(`Category with slug "${slug}" already exists`);
     }
 

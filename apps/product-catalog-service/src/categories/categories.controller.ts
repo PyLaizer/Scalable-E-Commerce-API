@@ -8,6 +8,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -27,6 +28,7 @@ import {
   type CategoryView,
 } from './categories.service';
 import { CreateCategoryDto } from './dto/create-category.dto';
+import { QueryAdminCategoriesDto } from './dto/query-admin-categories.dto';
 import { SetCategoryImageDto } from './dto/set-category-image.dto';
 import { UpdateCategoryDto } from './dto/update-category.dto';
 
@@ -40,6 +42,20 @@ export class CategoriesController {
   @ApiResponse({ status: 200, description: 'Active categories retrieved' })
   listActive(): Promise<CategoryView[]> {
     return this.categoriesService.listActive();
+  }
+
+  @Get('admin/all')
+  @UseGuards(GatewayAuthGuard, RolesGuard)
+  @Roles(USER_ROLES.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'List all categories including inactive ones (Admin)',
+  })
+  @ApiResponse({ status: 200, description: 'Categories retrieved' })
+  listAllAdmin(
+    @Query() query: QueryAdminCategoriesDto,
+  ): Promise<CategoryView[]> {
+    return this.categoriesService.listAllAdmin(query.status);
   }
 
   @Get(':idOrSlug')

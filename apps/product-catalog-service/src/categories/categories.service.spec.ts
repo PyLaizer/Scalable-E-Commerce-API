@@ -134,16 +134,76 @@ describe('CategoriesService', () => {
     });
   });
 
+  describe('listAllAdmin', () => {
+    it('queries all, active, or inactive categories directly without touching public cache', async () => {
+      const exec = jest.fn().mockResolvedValue([
+        {
+          _id: categoryId,
+          name: 'Archived Electronics',
+          slug: 'archived-electronics',
+          parentId: null,
+          image: null,
+          isActive: false,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ]);
+      const sort = jest.fn().mockReturnValue({ exec });
+      categoryModel.find.mockReturnValue({ sort });
+
+      const allResult = await service.listAllAdmin('all');
+      expect(categoryModel.find).toHaveBeenCalledWith({});
+      expect(allResult[0]?.isActive).toBe(false);
+
+      await service.listAllAdmin('inactive');
+      expect(categoryModel.find).toHaveBeenCalledWith({ isActive: false });
+
+      await service.listAllAdmin('active');
+      expect(categoryModel.find).toHaveBeenCalledWith({ isActive: true });
+      expect(cache.get).not.toHaveBeenCalled();
+    });
+  });
+
   describe('create', () => {
     it('throws ConflictException when category slug already exists', async () => {
       categoryModel.findOne.mockReturnValue({
-        exec: jest.fn().mockResolvedValue({ _id: categoryId, slug: 'electronics' }),
+        exec: jest.fn().mockResolvedValue({
+          _id: categoryId,
+          name: 'Electronics',
+          slug: 'electronics',
+          isActive: true,
+        }),
       });
 
       await expect(
         service.create({ name: 'Electronics' }),
       ).rejects.toThrow(ConflictException);
       expect(categoryModel.create).not.toHaveBeenCalled();
+    });
+
+    it('throws structured CATEGORY_ARCHIVED ConflictException when matching slug is soft-deleted', async () => {
+      categoryModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: categoryId,
+          name: 'Electronics',
+          slug: 'electronics',
+          isActive: false,
+        }),
+      });
+
+      try {
+        await service.create({ name: 'Electronics' });
+        fail('Expected ConflictException');
+      } catch (error) {
+        expect(error).toBeInstanceOf(ConflictException);
+        expect((error as ConflictException).getResponse()).toEqual(
+          expect.objectContaining({
+            code: 'CATEGORY_ARCHIVED',
+            categoryId: categoryId.toHexString(),
+            message: expect.stringContaining('Reactivate it instead'),
+          }),
+        );
+      }
     });
 
     it('creates a category, auto-generates slug, and invalidates cache', async () => {
