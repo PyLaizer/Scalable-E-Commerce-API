@@ -167,13 +167,43 @@ describe('CategoriesService', () => {
   describe('create', () => {
     it('throws ConflictException when category slug already exists', async () => {
       categoryModel.findOne.mockReturnValue({
-        exec: jest.fn().mockResolvedValue({ _id: categoryId, slug: 'electronics' }),
+        exec: jest.fn().mockResolvedValue({
+          _id: categoryId,
+          name: 'Electronics',
+          slug: 'electronics',
+          isActive: true,
+        }),
       });
 
       await expect(
         service.create({ name: 'Electronics' }),
       ).rejects.toThrow(ConflictException);
       expect(categoryModel.create).not.toHaveBeenCalled();
+    });
+
+    it('throws structured CATEGORY_ARCHIVED ConflictException when matching slug is soft-deleted', async () => {
+      categoryModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: categoryId,
+          name: 'Electronics',
+          slug: 'electronics',
+          isActive: false,
+        }),
+      });
+
+      try {
+        await service.create({ name: 'Electronics' });
+        fail('Expected ConflictException');
+      } catch (error) {
+        expect(error).toBeInstanceOf(ConflictException);
+        expect((error as ConflictException).getResponse()).toEqual(
+          expect.objectContaining({
+            code: 'CATEGORY_ARCHIVED',
+            categoryId: categoryId.toHexString(),
+            message: expect.stringContaining('Reactivate it instead'),
+          }),
+        );
+      }
     });
 
     it('creates a category, auto-generates slug, and invalidates cache', async () => {

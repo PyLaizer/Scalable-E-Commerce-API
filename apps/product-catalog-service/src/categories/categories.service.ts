@@ -126,6 +126,15 @@ export class CategoriesService {
 
     const existing = await this.categoryModel.findOne({ slug }).exec();
     if (existing) {
+      if (existing.isActive === false) {
+        throw new ConflictException({
+          statusCode: 409,
+          error: 'Conflict',
+          code: 'CATEGORY_ARCHIVED',
+          categoryId: existing._id.toHexString(),
+          message: `Category "${existing.name}" (slug "${slug}") was previously deactivated and archived. Reactivate it instead of creating a new one.`,
+        });
+      }
       throw new ConflictException(`Category with slug "${slug}" already exists`);
     }
 

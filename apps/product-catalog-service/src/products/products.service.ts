@@ -233,6 +233,15 @@ export class ProductsService {
       .findOne({ $or: [{ sku: normalizedSku }, { slug }] })
       .exec();
     if (conflict) {
+      if (conflict.isActive === false) {
+        throw new ConflictException({
+          statusCode: 409,
+          error: 'Conflict',
+          code: 'PRODUCT_ARCHIVED',
+          productId: conflict._id.toHexString(),
+          message: `Product "${conflict.name}" (SKU "${conflict.sku}", slug "${conflict.slug}") was previously deactivated and archived. Reactivate it instead of creating a new one.`,
+        });
+      }
       throw new ConflictException(
         `Product with SKU "${normalizedSku}" or slug "${slug}" already exists`,
       );

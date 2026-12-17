@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { Model, Types } from 'mongoose';
 import {
   CATALOG_CACHE_KEYS,
@@ -448,6 +448,41 @@ describe('ProductsService', () => {
 
       await service.findAllAdmin({ status: 'inactive' });
       expect(productModel.find).toHaveBeenCalledWith({ isActive: false });
+    });
+
+    it('throws structured PRODUCT_ARCHIVED ConflictException when creating a product matching an archived SKU or slug', async () => {
+      categoryModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({ _id: categoryId }),
+      });
+      productModel.findOne.mockReturnValue({
+        exec: jest.fn().mockResolvedValue({
+          _id: productId,
+          sku: 'SKU-OLD',
+          name: 'Discontinued Keyboard',
+          slug: 'discontinued-keyboard',
+          isActive: false,
+        }),
+      });
+
+      try {
+        await service.create({
+          sku: 'SKU-OLD',
+          name: 'Discontinued Keyboard',
+          description: 'Archived item',
+          priceCents: 9900,
+          categoryId: categoryId.toHexString(),
+        });
+        fail('Expected ConflictException');
+      } catch (error) {
+        expect(error).toBeInstanceOf(ConflictException);
+        expect((error as ConflictException).getResponse()).toEqual(
+          expect.objectContaining({
+            code: 'PRODUCT_ARCHIVED',
+            productId: productId.toHexString(),
+            message: expect.stringContaining('Reactivate it instead'),
+          }),
+        );
+      }
     });
   });
 });
