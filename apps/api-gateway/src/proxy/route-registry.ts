@@ -79,8 +79,10 @@ export function isPublicRoute(method: string, path: string): boolean {
 
   if (upperMethod === 'GET') {
     if (
-      matchesPrefix(normalized, '/api/v1/products') ||
-      matchesPrefix(normalized, '/api/v1/categories')
+      (matchesPrefix(normalized, '/api/v1/products') ||
+        matchesPrefix(normalized, '/api/v1/categories')) &&
+      !normalized.includes('/admin/') &&
+      !normalized.endsWith('/admin')
     ) {
       return true;
     }
@@ -100,6 +102,14 @@ export function getRequiredRolesForRoute(method: string, path: string): UserRole
     MUTATING_METHODS.has(upperMethod) &&
     (matchesPrefix(normalized, '/api/v1/products') ||
       matchesPrefix(normalized, '/api/v1/categories'))
+  ) {
+    return [USER_ROLES.ADMIN];
+  }
+
+  if (
+    upperMethod === 'GET' &&
+    (normalized === '/api/v1/products/admin/all' ||
+      normalized === '/api/v1/categories/admin/all')
   ) {
     return [USER_ROLES.ADMIN];
   }
