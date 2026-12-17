@@ -16,3 +16,14 @@ export interface TokenPair {
 export interface AuthResponse extends TokenPair {
   user: SanitizedUser;
 }
+
+export interface VerifyEmailResponse {
+  message: string;
+  emailVerified: boolean;
+  emailVerifiedAt: string;
+}
+
+export interface ResendVerificationResponse {
+  message: string;
+  expiresAt: string;
+}

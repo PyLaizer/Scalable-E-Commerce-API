@@ -25,6 +25,14 @@ export interface UserRegisteredPayload {
   registeredAt: string;
 }
 
+export interface UserEmailVerificationRequestedPayload {
+  userId: string;
+  email: string;
+  firstName: string;
+  verificationUrl: string;
+  expiresAt: string;
+}
+
 export interface OrderCreatedPayload {
   orderId: string;
   userId: string;

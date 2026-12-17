@@ -5,6 +5,7 @@ export const EXCHANGES = {
 
 export const ROUTING_KEYS = {
   USER_REGISTERED: 'user.registered',
+  USER_EMAIL_VERIFICATION_REQUESTED: 'user.email_verification_requested',
   ORDER_CREATED: 'order.created',
   ORDER_CANCELLED: 'order.cancelled',
   ORDER_SHIPPED: 'order.shipped',

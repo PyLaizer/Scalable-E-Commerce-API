@@ -1,6 +1,20 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Types } from 'mongoose';
 
+@Schema({ _id: false })
+export class CategoryImage {
+  @Prop({ required: true, trim: true })
+  key!: string;
+
+  @Prop({ required: true, trim: true })
+  url!: string;
+
+  @Prop({ trim: true })
+  alt?: string;
+}
+
+export const CategoryImageSchema = SchemaFactory.createForClass(CategoryImage);
+
 @Schema({ timestamps: true, collection: 'categories' })
 export class Category {
   @Prop({ required: true, trim: true })
@@ -14,6 +28,9 @@ export class Category {
 
   @Prop({ type: Types.ObjectId, ref: 'Category', default: null })
   parentId?: Types.ObjectId | null;
+
+  @Prop({ type: CategoryImageSchema, default: null })
+  image?: CategoryImage | null;
 
   @Prop({ default: true })
   isActive!: boolean;

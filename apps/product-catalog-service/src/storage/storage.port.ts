@@ -13,9 +13,19 @@ export interface PresignedUploadResult {
   expiresInSeconds: number;
 }
 
+export interface StoredObjectHeader {
+  contentType?: string;
+  contentLength: number;
+  headerBytes: Buffer;
+}
+
 export interface StoragePort {
   createPresignedUploadUrl(
     request: PresignedUploadRequest,
   ): Promise<PresignedUploadResult>;
+  getObjectHeader(
+    key: string,
+    maxBytes?: number,
+  ): Promise<StoredObjectHeader | null>;
   deleteObject(key: string): Promise<void>;
 }

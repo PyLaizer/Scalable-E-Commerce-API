@@ -21,6 +21,11 @@ import {
   type ProductImage,
 } from '../schemas/product.schema';
 import {
+  MAX_IMAGE_FILE_SIZE_BYTES,
+  MAX_IMAGES_PER_PRODUCT,
+  validateImageBuffer,
+} from '../storage/image-validator';
+import {
   STORAGE_PORT,
   type PresignedUploadResult,
   type StoragePort,
@@ -341,6 +346,12 @@ export class ProductsService {
     dto: RequestImageUploadDto,
   ): Promise<PresignedUploadResult> {
     const product = await this.findProductDocumentById(productId);
+    if (product.images.length >= MAX_IMAGES_PER_PRODUCT) {
+      throw new BadRequestException(
+        `Product cannot have more than ${MAX_IMAGES_PER_PRODUCT} images`,
+      );
+    }
+
     const sanitizedName = sanitizeFileName(dto.fileName);
     const key = `products/${product._id.toHexString()}/${randomUUID()}-${sanitizedName}`;
 
@@ -357,11 +368,47 @@ export class ProductsService {
   ): Promise<ProductView> {
     const product = await this.findProductDocumentById(productId);
 
+    if (product.images.length >= MAX_IMAGES_PER_PRODUCT) {
+      throw new BadRequestException(
+        `Product cannot have more than ${MAX_IMAGES_PER_PRODUCT} images`,
+      );
+    }
+
+    const expectedPrefix = `products/${product._id.toHexString()}/`;
+    if (!dto.key.startsWith(expectedPrefix)) {
+      throw new BadRequestException(
+        'Image key does not belong to this product',
+      );
+    }
+
     const alreadyExists = product.images.some((image) => image.key === dto.key);
     if (alreadyExists) {
       throw new ConflictException(
         `Image with key "${dto.key}" is already attached to this product`,
       );
+    }
+
+    const storedObject = await this.storage.getObjectHeader(dto.key);
+    if (!storedObject) {
+      throw new BadRequestException(
+        'Uploaded image was not found in storage. Please upload the file before attaching it.',
+      );
+    }
+
+    try {
+      if (
+        storedObject.contentLength <= 0 ||
+        storedObject.contentLength > MAX_IMAGE_FILE_SIZE_BYTES
+      ) {
+        throw new BadRequestException(
+          `Uploaded image exceeds the maximum allowed size of ${MAX_IMAGE_FILE_SIZE_BYTES} bytes (5 MiB).`,
+        );
+      }
+
+      validateImageBuffer(storedObject.headerBytes);
+    } catch (error: unknown) {
+      await this.storage.deleteObject(dto.key).catch(() => undefined);
+      throw error;
     }
 
     const shouldBePrimary = dto.isPrimary === true || product.images.length === 0;

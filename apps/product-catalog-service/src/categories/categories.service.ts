@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
+  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -11,9 +13,24 @@ import {
   CatalogCacheService,
 } from '../cache/catalog-cache.service';
 import { slugify } from '../common/slug.util';
-import { Category, type CategoryDocument } from '../schemas/category.schema';
+import type { RequestImageUploadDto } from '../products/dto/request-image-upload.dto';
+import {
+  Category,
+  type CategoryDocument,
+  type CategoryImage,
+} from '../schemas/category.schema';
 import { Product, type ProductDocument } from '../schemas/product.schema';
+import {
+  MAX_IMAGE_FILE_SIZE_BYTES,
+  validateImageBuffer,
+} from '../storage/image-validator';
+import {
+  STORAGE_PORT,
+  type PresignedUploadResult,
+  type StoragePort,
+} from '../storage/storage.port';
 import type { CreateCategoryDto } from './dto/create-category.dto';
+import type { SetCategoryImageDto } from './dto/set-category-image.dto';
 import type { UpdateCategoryDto } from './dto/update-category.dto';
 
 export interface CategoryView {
@@ -22,9 +39,20 @@ export interface CategoryView {
   slug: string;
   description?: string;
   parentId: string | null;
+  image: CategoryImage | null;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+function sanitizeFileName(fileName: string): string {
+  const baseName = fileName.split(/[\\/]/).pop() ?? 'image';
+  const cleaned = baseName
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return cleaned.length > 0 ? cleaned : 'image';
 }
 
 @Injectable()
@@ -35,6 +63,8 @@ export class CategoriesService {
     @InjectModel(Product.name)
     private readonly productModel: Model<ProductDocument>,
     private readonly cache: CatalogCacheService,
+    @Inject(STORAGE_PORT)
+    private readonly storage: StoragePort,
   ) {}
 
   async listActive(): Promise<CategoryView[]> {
@@ -189,6 +219,101 @@ export class CategoriesService {
     return this.toView(saved);
   }
 
+  async requestImageUploadUrl(
+    id: string,
+    dto: RequestImageUploadDto,
+  ): Promise<PresignedUploadResult> {
+    const category = await this.findCategoryDocumentById(id);
+    const sanitizedName = sanitizeFileName(dto.fileName);
+    const key = `categories/${category._id.toHexString()}/${randomUUID()}-${sanitizedName}`;
+
+    return this.storage.createPresignedUploadUrl({
+      key,
+      contentType: dto.contentType,
+      contentLength: dto.fileSize,
+    });
+  }
+
+  async setImage(id: string, dto: SetCategoryImageDto): Promise<CategoryView> {
+    const category = await this.findCategoryDocumentById(id);
+
+    const expectedPrefix = `categories/${category._id.toHexString()}/`;
+    if (!dto.key.startsWith(expectedPrefix)) {
+      throw new BadRequestException(
+        'Image key does not belong to this category',
+      );
+    }
+
+    const storedObject = await this.storage.getObjectHeader(dto.key);
+    if (!storedObject) {
+      throw new BadRequestException(
+        'Uploaded image was not found in storage. Please upload the file before attaching it.',
+      );
+    }
+
+    try {
+      if (
+        storedObject.contentLength <= 0 ||
+        storedObject.contentLength > MAX_IMAGE_FILE_SIZE_BYTES
+      ) {
+        throw new BadRequestException(
+          `Uploaded image exceeds the maximum allowed size of ${MAX_IMAGE_FILE_SIZE_BYTES} bytes (5 MiB).`,
+        );
+      }
+
+      validateImageBuffer(storedObject.headerBytes);
+    } catch (error: unknown) {
+      await this.storage.deleteObject(dto.key).catch(() => undefined);
+      throw error;
+    }
+
+    const previousKey = category.image?.key;
+    category.image = {
+      key: dto.key,
+      url: dto.url,
+      alt: dto.alt?.trim(),
+    };
+
+    const saved = await category.save();
+
+    if (previousKey && previousKey !== dto.key) {
+      await this.storage.deleteObject(previousKey).catch(() => undefined);
+    }
+
+    await this.cache.invalidateCategories();
+    return this.toView(saved);
+  }
+
+  async removeImage(id: string): Promise<CategoryView> {
+    const category = await this.findCategoryDocumentById(id);
+    const existingKey = category.image?.key;
+
+    if (!existingKey) {
+      throw new NotFoundException(`Category "${id}" does not have an image`);
+    }
+
+    category.image = null;
+    const saved = await category.save();
+    await this.storage.deleteObject(existingKey);
+    await this.cache.invalidateCategories();
+    return this.toView(saved);
+  }
+
+  private async findCategoryDocumentById(
+    id: string,
+  ): Promise<CategoryDocument> {
+    if (!Types.ObjectId.isValid(id)) {
+      throw new BadRequestException(`Invalid category id "${id}"`);
+    }
+
+    const category = await this.categoryModel.findById(id).exec();
+    if (!category) {
+      throw new NotFoundException(`Category "${id}" not found`);
+    }
+
+    return category;
+  }
+
   private toView(category: CategoryDocument): CategoryView {
     return {
       id: category._id.toHexString(),
@@ -196,6 +321,13 @@ export class CategoriesService {
       slug: category.slug,
       description: category.description,
       parentId: category.parentId ? category.parentId.toHexString() : null,
+      image: category.image
+        ? {
+            key: category.image.key,
+            url: category.image.url,
+            alt: category.image.alt,
+          }
+        : null,
       isActive: category.isActive,
       createdAt: (category.createdAt ?? new Date()).toISOString(),
       updatedAt: (category.updatedAt ?? new Date()).toISOString(),

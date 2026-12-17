@@ -9,6 +9,8 @@ export interface UserEntity {
   phone: string | null;
   role: UserRole;
   isActive: boolean;
+  emailVerified: boolean;
+  emailVerifiedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -21,6 +23,8 @@ export interface SanitizedUser {
   phone: string | null;
   role: UserRole;
   isActive: boolean;
+  emailVerified: boolean;
+  emailVerifiedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -50,6 +54,8 @@ export function toSanitizedUser(user: UserEntity): SanitizedUser {
     phone: user.phone,
     role: user.role,
     isActive: user.isActive,
+    emailVerified: user.emailVerified,
+    emailVerifiedAt: user.emailVerifiedAt,
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
   };
