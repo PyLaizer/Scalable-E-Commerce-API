@@ -31,9 +31,20 @@ describe('ProductsService', () => {
   };
   let storage: {
     createPresignedUploadUrl: jest.Mock;
+    getObjectHeader: jest.Mock;
     deleteObject: jest.Mock;
   };
   let service: ProductsService;
+
+  const validPngHeader = (() => {
+    const buf = Buffer.alloc(24);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf, 0);
+    buf.writeUInt32BE(13, 8);
+    buf.write('IHDR', 12, 'ascii');
+    buf.writeUInt32BE(800, 16);
+    buf.writeUInt32BE(800, 20);
+    return buf;
+  })();
 
   beforeEach(() => {
     productModel = {
@@ -56,6 +67,11 @@ describe('ProductsService', () => {
 
     storage = {
       createPresignedUploadUrl: jest.fn(),
+      getObjectHeader: jest.fn().mockResolvedValue({
+        contentType: 'image/png',
+        contentLength: 102400,
+        headerBytes: validPngHeader,
+      }),
       deleteObject: jest.fn().mockResolvedValue(undefined),
     };
 
@@ -272,6 +288,128 @@ describe('ProductsService', () => {
 
       expect(afterRemove.images).toHaveLength(0);
       expect(storage.deleteObject).toHaveBeenCalledWith(uploadResult.key);
+    });
+
+    it('rejects upload URL and attach when product already has 5 images', async () => {
+      const fiveImages: ProductImage[] = Array.from({ length: 5 }, (_, idx) => ({
+        key: `products/${productId.toHexString()}/img-${idx}.png`,
+        url: `http://localhost:9000/product-images/products/${productId.toHexString()}/img-${idx}.png`,
+        isPrimary: idx === 0,
+      }));
+
+      const doc = {
+        _id: productId,
+        sku: 'SKU-100',
+        name: 'Mechanical Keyboard',
+        slug: 'mechanical-keyboard',
+        description: 'Tactile switches',
+        priceCents: 12999,
+        currency: 'USD',
+        categoryId,
+        attributes: {},
+        images: fiveImages,
+        stockQuantity: 10,
+        reservedQuantity: 0,
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+        save: jest.fn(),
+      };
+
+      productModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(doc),
+      });
+
+      await expect(
+        service.requestImageUploadUrl(productId.toHexString(), {
+          fileName: 'sixth.png',
+          contentType: 'image/png',
+          fileSize: 102400,
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.attachImage(productId.toHexString(), {
+          key: `products/${productId.toHexString()}/sixth.png`,
+          url: `http://localhost:9000/product-images/products/${productId.toHexString()}/sixth.png`,
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('rejects disguised non-image uploads and deletes the bad object from storage', async () => {
+      const doc = {
+        _id: productId,
+        sku: 'SKU-100',
+        name: 'Mechanical Keyboard',
+        slug: 'mechanical-keyboard',
+        description: 'Tactile switches',
+        priceCents: 12999,
+        currency: 'USD',
+        categoryId,
+        attributes: {},
+        images: [] as ProductImage[],
+        stockQuantity: 10,
+        reservedQuantity: 0,
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+        save: jest.fn(),
+      };
+
+      productModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(doc),
+      });
+
+      const key = `products/${productId.toHexString()}/fake-image.png`;
+      storage.getObjectHeader.mockResolvedValueOnce({
+        contentType: 'image/png',
+        contentLength: 64,
+        headerBytes: Buffer.from('<html><script>alert(1)</script></html>', 'utf-8'),
+      });
+
+      await expect(
+        service.attachImage(productId.toHexString(), {
+          key,
+          url: `http://localhost:9000/product-images/${key}`,
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(storage.deleteObject).toHaveBeenCalledWith(key);
+      expect(doc.save).not.toHaveBeenCalled();
+    });
+
+    it('rejects attaching an image key that belongs to another product', async () => {
+      const doc = {
+        _id: productId,
+        sku: 'SKU-100',
+        name: 'Mechanical Keyboard',
+        slug: 'mechanical-keyboard',
+        description: 'Tactile switches',
+        priceCents: 12999,
+        currency: 'USD',
+        categoryId,
+        attributes: {},
+        images: [] as ProductImage[],
+        stockQuantity: 10,
+        reservedQuantity: 0,
+        isActive: true,
+        createdAt: now,
+        updatedAt: now,
+        save: jest.fn(),
+      };
+
+      productModel.findById.mockReturnValue({
+        exec: jest.fn().mockResolvedValue(doc),
+      });
+
+      await expect(
+        service.attachImage(productId.toHexString(), {
+          key: 'products/another-product-id/stolen.png',
+          url: 'http://localhost:9000/product-images/products/another-product-id/stolen.png',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(storage.getObjectHeader).not.toHaveBeenCalled();
     });
   });
 });
